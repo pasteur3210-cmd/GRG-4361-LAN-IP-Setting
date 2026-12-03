@@ -1,0 +1,409 @@
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<!DOCTYPE html>
+<! Copyright (c) Realtek Semiconductor Corp., 2003. All Rights Reserved. ->
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html" charset="utf-8">
+<meta HTTP-EQUIV="Pragma" CONTENT="no-cache">
+<meta HTTP-equiv="Cache-Control" content="no-cache">
+<meta name="viewport" content="width=device-width">
+<link rel="stylesheet" href="/admin/bootstrap.min.css">
+<link rel="stylesheet" href="/admin/reset.css">
+<link rel="stylesheet" href="/admin/base.css">
+<link rel="stylesheet" href="/admin/style.css">
+<script language="javascript" src="common.js"></script>
+<script type="text/javascript" src="share.js"></script>
+
+<title>LAN Interface Settings</title>
+<SCRIPT>
+function resetClick()
+{
+	document.tcpip.reset;
+}
+
+function saveChanges()
+{
+	var lpm1 = 0;
+	var lpm2 = 0;
+	var RTKIPv6Enable="yes";
+
+	if (!checkHostIP(document.tcpip.ip, 1))
+		return false;
+	if (!checkNetmask(document.tcpip.mask, 1))
+		return false;
+
+	// Magician 2013/08/23: LAN port mask.
+	with (document.forms[0])
+	{
+		if(typeof chk_port_mask1 != 'undefined' && chk_port_mask1 != null){
+			for (var i = 0; i < chk_port_mask1.length; i++) {
+				if (chk_port_mask1[i].checked == true)
+					lpm1 |= (0x1 << i);
+			}
+			lan_port_mask1.value = lpm1;
+		}
+		if(typeof chk_port_mask2 != 'undefined' && chk_port_mask2 != null){
+			for (var i = 0; i < chk_port_mask2.length; i++) {
+				if (chk_port_mask2[i].checked == true)
+					lpm2 |= (0x1 << i);
+			}
+			lan_port_mask2.value = lpm2;
+		}
+
+		if (ipv6LLAIPmode.value == 1 ) {// Static mode
+			if ( isLinkLocalIpv6Address(Ipv6LLAIP.value) == 0) {
+				alert("Invalid LAN IPv6 Link local IP address!");	//Invalid LAN IPv6 LLA address!
+				Ipv6LLAIP.focus();
+				return false;
+			}
+		}
+
+	    if(RTKIPv6Enable == "yes")
+	    {
+		    	if ( validateKeyV6IP(ipv6_addr.value) == 0) {
+		    		alert("Invalid LAN IPv6 IP!");
+		    		ipv6_addr.focus();
+		    		return false;
+		    	}
+
+            if ( ipv6landnsmode.value == 2 ){  //static
+		    	if(Ipv6Dns1.value == "" && Ipv6Dns2.value == "" )  //Both DNS setting is NULL
+		    	{
+		    		Ipv6Dns1.focus();
+		    		alert("IPv6 DNS Address\"" + Ipv6Dns1.value + "\"is Invalid! Please Re-type.");
+		    		return false;
+		    	}
+		    	else if (Ipv6Dns1.value != "" || Ipv6Dns2.value != ""){
+		    		if(Ipv6Dns1.value != "" ){
+		    			if (! isUnicastIpv6Address( Ipv6Dns1.value) ){
+		    					alert("Primary IPv6 DNS Address\"" + Ipv6Dns1.value + "\"is Invalid! Please Re-type.");
+		    					Ipv6Dns1.focus();
+		    					return false;
+		    			}
+		    		}
+		    		if(Ipv6Dns2.value != "" ){
+		    			if (! isUnicastIpv6Address( Ipv6Dns2.value) ){
+		    					alert("Backup IPv6 DNS Address\"" + Ipv6Dns1.value + "\"is Invalid! Please Re-type.");
+		    					Ipv6Dns2.focus();
+		    					return false;
+		    			}
+		    		}
+		    	}
+		    }
+            if ( ipv6lanprefixmode.value == 1 ){
+		        if(lanIpv6prefix.value == "" )
+		        {
+		    	    lanIpv6prefix.focus();
+		    	    alert("IPv6 Address\"" + lanIpv6prefix.value + "\"is Invalid Prefix address! Please Re-type. For example 3ffe:501:ffff:100::/64");
+		    	    return false;
+		        }
+		        else if ( validateKeyV6Prefix(lanIpv6prefix.value) == 0) { //check if is valid ipv6 address
+		    	    alert("Invalid IPv6 Prefix Length!");
+		    	    lanIpv6prefix.focus();
+		    	    return false;
+		        }
+	        }
+		}  
+		save.isclick = 1;
+	}
+	// End Magician
+
+	
+	
+	postTableEncrypt(document.forms[0].postSecurityFlag, document.forms[0]);	
+	return true;
+}
+
+function disableRadioGroup (radioArrOrButton)
+{
+  if (radioArrOrButton.type && radioArrOrButton.type == "radio") {
+ 	var radioButton = radioArrOrButton;
+ 	var radioArray = radioButton.form[radioButton.name];
+  }
+  else
+ 	var radioArray = radioArrOrButton;
+ 	radioArray.disabled = true;
+ 	for (var b = 0; b < radioArray.length; b++) {
+ 	if (radioArray[b].checked) {
+ 		radioArray.checkedElement = radioArray[b];
+ 		break;
+	}
+  }
+  for (var b = 0; b < radioArray.length; b++) {
+ 	radioArray[b].disabled = true;
+ 	radioArray[b].checkedElement = radioArray.checkedElement;
+  }
+}
+
+function updateState()
+{
+  if (document.tcpip.wlanDisabled.value == "ON") {
+
+    disableRadioGroup(document.tcpip.BlockEth2Wir);
+
+  }
+}
+
+function dnsModeChange()
+{
+	with (document.forms[0])
+    {
+    	var dns_mode =ipv6landnsmode.value;
+    	
+    	v6dns_WANConnection.style.display = 'none';	
+     	v6dns_Staic1.style.display = 'none';
+     	v6dns_Staic2.style.display = 'none';
+    	switch(dns_mode){
+    		case '0': //HGWProxy
+    				break;
+    		case '1': //WANConnection
+    				v6dns_WANConnection.style.display = '';
+    				break;
+    		case '2': //Static
+        			v6dns_Staic1.style.display = '';
+        			v6dns_Staic2.style.display = '';
+    				if(Ipv6Dns1.value == "::") //clear the value
+    					Ipv6Dns1.value ="";
+    				if(Ipv6Dns2.value == "::")
+    					Ipv6Dns2.value ="";
+    
+    				break;		
+    	}
+    }
+}
+
+function prefixModeChange()
+{
+	with (document.forms[0])
+    {
+    	var prefix_mode = ipv6lanprefixmode.value;
+    	
+    	v6delegated_WANConnection.style.display = 'none';
+    	staticipv6prefix.style.display = 'none';
+    
+    	switch(prefix_mode){
+    		case '0': //WANDelegated
+    				v6delegated_WANConnection.style.display = '';
+    				break;
+    		case '1': //Static
+    				staticipv6prefix.style.display = '';
+    				break;
+    	}
+    }
+}
+
+function LLAIPModeChange()
+{
+	with (document.forms[0])
+	{
+		if (ipv6LLAIPmode.value == 0)
+			v6LLAIP_Staic.style.display = 'none';
+		else
+			v6LLAIP_Staic.style.display = '';
+	}
+}
+
+function on_init(){
+   with (document.forms[0]){
+	var ifIdx = 65535;
+	if (ifIdx != 65535)
+	  if_delegated_wan.value = ifIdx;
+	else
+      if_delegated_wan.selectedIndex = 0;
+	ipv6lanprefixmode.value = 0
+	ifIdx = 65535;
+	if (ifIdx != 65535)
+	  if_dns_wan.value = ifIdx;
+    else
+      if_dns_wan.selectedIndex = 0;
+    ipv6landnsmode.value=0;
+    prefixModeChange();
+    dnsModeChange();
+  }
+}
+
+
+</SCRIPT>
+</head>
+
+<BODY onLoad="on_init();">
+	<div class="intro_main ">
+		<p class="intro_title">LAN Interface Settings</p>
+		<p class="intro_content">This page is used to configure the LAN interface of your Device. Here you may change the setting for IP addresses, subnet mask, etc..</p>
+	</div>
+
+	<form action=/boaform/formTcpipLanSetup method=POST name="tcpip">
+		<div class="data_common data_common_notitle">
+			<table>
+				<input type=hidden name="wlanDisabled" value=>
+				<tr>
+				  <th width="30%">InterfaceName:</th>
+				  <td width="70%">br0</td>
+				</tr>
+				<tr>
+				  <th width="30%">IP Address:</th>
+				  <td width="70%"><input type="text" name="ip" id="ip" size="15" maxlength="15" value=192.168.1.1></td>
+				</tr>
+				<tr>
+				  <th width="30%">Subnet Mask:</th>
+				  <td width="70%"><input type="text" name="mask" id="mask" size="15" maxlength="15" value="255.255.255.0"></td>
+				</tr>
+
+				<!-- Hide VID setting temporarily -->
+				<tr style="display:none">
+					<th width="30%">VLAN ID:</th>
+					<td width="70%"><input type="text" name="lan_vlan_id1" size="15" maxlength="15" value=""></td>
+				</tr>
+				<tr>
+					<th width="30%">IPv6 Link-Local Address Mode:&nbsp;&nbsp;</th>
+					<td width="70%">
+					<select name="ipv6LLAIPmode" onChange="LLAIPModeChange()">
+						<option value="0">Auto </option>
+						<option value="1">Static</option>
+					</select>
+					</td>
+				</tr>
+				<tr id='v6LLAIP_Staic' style="display:none">
+					<th width="30%">IPv6 Link-Local Address:&nbsp;&nbsp;</th>
+					<td width="70%"><input type="text" name="Ipv6LLAIP" size="30" maxlength="60" value=></td>
+				</tr>
+
+				<tbody id='ipv6_settings_div' style="display:none">
+		    <!--Manuel br0 global address maybe used for feature, now hide it  temporarily-->
+                    <tr style = "display:none">
+                      <th width="30%">IPv6 Address:&nbsp;&nbsp;</th>
+                      <td width="70%"><input type="text" name="ipv6_addr" size="30" maxlength="60" value=></td>
+                    </tr>
+                    <tr>
+                      <th width="30%">IPv6 DNS Mode:&nbsp;&nbsp;</th>
+                      <td width="70%"><select name="ipv6landnsmode" onChange="dnsModeChange()">
+                     <option value="0">HGWProxy</option>
+                   <option value="1">WANConnection</option>
+                     <option value="2">Static</option>
+                    </select>
+                      </td>
+                    </tr>
+                    <tr id='v6dns_WANConnection' style="display:none">
+                        <th width="30%">WAN Interface:&nbsp;&nbsp;</th>
+                        <td width="70%"><select name="if_dns_wan" >  </select></td>
+                    </tr>
+                 	<tr id='v6dns_Staic1' style="display:none">
+                  		<th width="30%">IPv6 DNS1:&nbsp;&nbsp;</th>
+                  		<td width="70%"><input type="text" name="Ipv6Dns1" size="30" maxlength="60" value=::></td>
+                 	</tr>
+                 	<tr id='v6dns_Staic2' style="display:none">
+                        <th width="30%">IPv6 DNS2:&nbsp;&nbsp;</th>
+                  		<td width="70%"><input type="text" name="Ipv6Dns2" size="30" maxlength="60" value=::></td>
+                 	</tr>
+                    <tr>
+                     	<th width="30%">Prefix Mode:&nbsp;&nbsp;</th>
+                     	<td width="70%">
+						<select name="ipv6lanprefixmode" onChange="prefixModeChange()">
+                         	<option value="0">WANDelegated </option>
+                       		<option value="1">Static</option>
+                      	</select>
+                        </td>
+                    </tr>
+                 	<tr id='v6delegated_WANConnection' style="display:none">
+                        <th width="30%">WAN Interface:&nbsp;&nbsp;</th>
+                        <td width="70%"><select name="if_delegated_wan" >  </select></td>
+                    </tr>
+                    <tr id="staticipv6prefix" style="display:none">
+                     	<th>Prefix:&nbsp;&nbsp;</th>
+                     	<td><input type="text" name="lanIpv6prefix" size="30" maxlength="60" value=></td>
+                    </tr>
+               </tbody>
+			</table>
+		</div>
+		<div class="data_common data_common_notitle"><table>
+<tr><th width="30%">IGMP Snooping:</th>
+<td width="70%">
+<input type="radio" name=snoop value=0>Disabled&nbsp;&nbsp;
+<input type="radio" name=snoop value=1>Enabled</td>
+</tr></table>
+</div>
+
+
+		<div class="btn_ctl">
+			<input type="submit" value="Apply Changes" name="save" onClick="return saveChanges()" class="link_bg">&nbsp;&nbsp;
+			<!--input type="reset" value="Undo" name="reset" onClick="resetClick()"-->
+			<input type="hidden" value="/tcpiplan.asp" name="submit-url">
+			<input type="hidden" name="lan_port_mask1" value=0>
+			<input type="hidden" name="lan_port_mask2" value=0>
+			<input type="hidden" name="postSecurityFlag" value="">
+		</div>
+		<script>
+		document.tcpip.snoop[0].checked = true;
+document.tcpip.lan0[1].checked = true;
+
+		document.tcpip.ipv6LLAIPmode.value=0;
+		if (document.tcpip.ipv6LLAIPmode.value == 1)
+			document.getElementById("v6LLAIP_Staic").style.display = '';
+		updateState();
+		var  RTKIPv6Enable="yes";
+		if (RTKIPv6Enable == "yes")
+		{
+			document.getElementById("ipv6_settings_div").style.display ='';
+		}
+		</script>
+	</div>
+	<input type='hidden' name='csrftoken' value='TEST_TOKEN' />
+</form>
+<br><br>
+</body>
+</html>
