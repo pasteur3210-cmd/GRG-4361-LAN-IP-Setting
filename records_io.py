@@ -1,6 +1,7 @@
 """Append-only attempt records, with legacy workbook compatibility."""
 import json
 import os
+from datetime import datetime
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
@@ -19,7 +20,22 @@ def display_value(key,value):
     return labels.get(key,{}).get(value,value)
 
 
-def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quantity=8, mode="", source_ip="", reboot_seconds=None):
+def batch_result(state, quantity):
+    rows=[state.get(f'PB{i}',{}) for i in range(quantity)]
+    if any(d.get(k)=='FAIL' for d in rows for k in ('Setting','Reset')):
+        return 'FAIL'
+    if rows and all(d.get(k)=='PASS' for d in rows for k in ('Setting','Reset')):
+        return 'PASS'
+    if any(d.get(k) not in (None,'Pending') for d in rows for k in ('Setting','Reset')):
+        return 'IN PROGRESS'
+    return 'READY'
+
+
+def local_stamp(value):
+    return datetime.fromtimestamp(value).astimezone().isoformat(timespec='seconds') if value is not None else ''
+
+
+def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quantity=8, mode="", source_ip="", reboot_seconds=None, confirmation_seconds=None, command_seconds=None):
     wb = load_workbook(path) if path.exists() else Workbook()
     ws = wb['Test Record'] if 'Test Record' in wb.sheetnames else wb.active
     if not path.exists():
@@ -36,21 +52,34 @@ def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quan
         if ws.cell(1,i).value not in (None,h):
             raise ValueError('Unexpected restore record headers')
         ws.cell(1,i,h)
+    added=['Reset Method','Verification Method','Confirmation Wait (s)','Reset POST (s)','Reset Start Local','Reset Accepted Local','Ready Time Local','Check Time Local']
+    for i,h in enumerate(added,len(HEADERS)+len(RESTORE_EXTRA)+1):
+        if ws.cell(1,i).value not in (None,h):
+            raise ValueError('Unexpected V1.0.4 record headers')
+        ws.cell(1,i,h)
     expected = DEFAULT if record[5] in ('Reset','Web Reset') else record[6]
     d = state.get(record[2],{})
     milestones = [stamp(d.get(k)) for k in ('reset_started','reset_accepted','reset_ready','check_time')]
     ident_result = ('PASS' if tuple(identity) == tuple(record[3:5]) else 'FAIL') if identity else 'Not read'
-    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [display_value(k,snapshot.get(k,'')) for k in KEYS] + [mode,source_ip,reboot_seconds] + milestones)
+    # Preserve legacy header; correct newly appended restore method where known.
+    if record[5]=='Reset' and d.get('reset_started') is not None:
+        mode='Web'
+    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [display_value(k,snapshot.get(k,'')) for k in KEYS] + [mode,source_ip,reboot_seconds] + milestones + [
+        ("Web" if d.get("reset_started") is not None else "Unknown / external") if record[5] in ("Reset","Web Reset") else "",
+        "Read-Only" if record[5]=="Reset" else "",
+        round(confirmation_seconds,2) if confirmation_seconds is not None else None,
+        round(command_seconds,2) if command_seconds is not None else None,
+        *[local_stamp(d.get(k)) for k in ("reset_started","reset_accepted","reset_ready","check_time")]])
     ws.freeze_panes = 'A2'
     ws.auto_filter.ref = ws.dimensions
     if 'Batch Summary' in wb.sheetnames:
         del wb['Batch Summary']
     summary = wb.create_sheet('Batch Summary',0)
-    summary.append(['Port','Assigned IP','MAC','GPON SN','LAN Setting','Reset Check','Restore Status','Reset Start UTC','Ready Time UTC','Check Time UTC'])
+    summary.append(['Port','Assigned IP','MAC','GPON SN','LAN Setting','Reset Check','Restore Status','Reset Start UTC','Ready Time UTC','Check Time UTC','Batch Overall','Reset Method','Reset Start Local','Ready Time Local','Check Time Local'])
     for i in range(quantity):
         port = f'PB{i}'
         d = state.get(port,{})
-        summary.append([port,f'192.168.1.{11+i}',d.get('mac',''),d.get('gpon',''),d.get('Setting','Pending'),d.get('Reset','Pending'),view(d)[1],stamp(d.get('reset_started')),stamp(d.get('reset_ready')),stamp(d.get('check_time'))])
+        summary.append([port,f'192.168.1.{11+i}',d.get('mac',''),d.get('gpon',''),d.get('Setting','Pending'),d.get('Reset','Pending'),view(d)[1],stamp(d.get('reset_started')),stamp(d.get('reset_ready')),stamp(d.get('check_time')),batch_result(state,quantity),'Web' if d.get('reset_started') is not None else '',local_stamp(d.get('reset_started')),local_stamp(d.get('reset_ready')),local_stamp(d.get('check_time'))])
     summary.freeze_panes = 'A2'
     for sheet in (ws,summary):
         for cell in sheet[1]:

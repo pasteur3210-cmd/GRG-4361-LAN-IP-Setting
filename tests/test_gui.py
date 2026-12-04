@@ -14,8 +14,10 @@ def test_gui_startup(tmp_path, monkeypatch):
     def check():
         root.update_idletasks()
         captured.extend([root.title(),root.winfo_width()])
+        if getattr(root,'_poll_after',None):
+            root.after_cancel(root._poll_after)
         root.destroy()
     root.after(100,check)
     main.main()
-    assert '1.0.3' in captured[0]
+    assert '1.0.4' in captured[0]
     assert captured[1]>=860

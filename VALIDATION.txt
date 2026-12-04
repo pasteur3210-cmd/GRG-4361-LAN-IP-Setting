@@ -1,0 +1,13 @@
+V1.0.4 LOCAL VALIDATION
+Python 3.13.5
+1920x1080 Xvfb:
+.................................................................        [100%]
+65 passed in 1.32s
+1366x768 Xvfb:
+.........................ss......................................        [100%]
+63 passed, 2 skipped in 1.03s
+compileall: PASS
+18 core files unchanged from V1.0.3
+Actual V1.0.3 workbook: six historical rows preserved after append
+Ruff: NOT RUN (unavailable, installation failed)
+Windows 3.11 / EXE / real DPI / physical acceptance: NOT RUN
