@@ -1,3 +1,12 @@
+# V1.0.5 — Windows timestamp compatibility hotfix
+- Base V1.0.4. Windows CI reported test_record_method and test_milestone_excel failures in local_stamp for epoch seconds 100.
+- Convert via aware UTC epoch arithmetic, then convert to system local timezone. If OS rejects the local date, retain UTC with explicit +00:00 offset. Missing timestamps remain blank. Existing workbook headers and UTC columns unchanged.
+- Keep both original failing tests unchanged. Add 12 timestamp tests including simulated OSError, OverflowError, ValueError, and Excel append under OS conversion failure.
+- No changes to LAN, identity, reset, timing, layout, batch logic or HTTP modules. main.py only version text changed; workflow only output name changed.
+- Local results: 77 passed at 1920x1080 Xvfb; 75 passed and 2 high-DPI skips at 1366x768 (both pass at 1920x1080); 14 targeted tests pass with TZ=America/Los_Angeles. Compileall passes.
+- Windows Python 3.11, Ruff and EXE remain pending GitHub CI; Linux simulated exception is not native Windows validation. Hardware acceptance remains pending.
+
+## Previous release history
 # V1.0.4 release note — engineering validation
 - Base V1.0.3. 18 core Python files (LAN, restore, timing, device identity and router_oqc modules) byte-for-byte unchanged.
 - Fixed factory login credentials supplied by user; no username/password fields. Keep repository and distribution private; embedded credentials are not encrypted. No password logging intended; exception/log text redacts the configured password.

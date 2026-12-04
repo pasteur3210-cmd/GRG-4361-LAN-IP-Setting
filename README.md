@@ -1,4 +1,4 @@
-# GRG4361 LAN Setting V1.0.4 — Engineering validation
+# GRG4361 LAN Setting V1.0.5 — Engineering validation
 
 Base: V1.0.3. Factory capacity 1–8 (default 8). This release separates Web Reset submission from independent Default Check so up to eight DUTs can reboot concurrently while only one DUT is physically connected to the PC. No new device access path or LAN setting payload is introduced.
 
@@ -21,3 +21,8 @@ Excel Test Record is append-only, including Web Reset (Reset accepted is not PAS
 
 ## V1.0.4 GUI and result
 Load / Resume Batch is in Production Information. Read DUT Identity and Operation Log are in Diagnostics, not required for normal operation. All eight rows remain in the main table. Batch Overall is PASS only if every selected DUT has both LAN Setting and Default Check PASS; FAIL has priority, otherwise READY or IN PROGRESS. The Cycle result is independent. Historical Excel rows remain unchanged; new rows include Reset Method, Verification Method and local timestamps alongside UTC. See RELEASE_NOTE.md and VALIDATION.txt for actual test results and limitations.
+
+
+V1.0.5: Windows-compatible milestone time conversion. If OS local conversion fails, the timestamp retains its exact UTC instant with explicit +00:00 offset. No change to DUT operations.
+
+V1.0.5 local regression: 77 passed; Windows CI and Ruff pending. Prior V1.0.4 results are historical.

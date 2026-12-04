@@ -1,4 +1,4 @@
-"""GRG4361 LAN Setting V1.0.4 — engineering validation build."""
+"""GRG4361 LAN Setting V1.0.5 — engineering validation build."""
 import json
 import re
 import sys
@@ -14,7 +14,7 @@ from restore import execute as restore_execute
 from records_io import append_attempt, save_state, next_port, batch_result
 from restore_timing import begin, accept, view
 
-VERSION = '1.0.4'
+VERSION = '1.0.5'
 ROOT = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 RECORDS = ROOT / 'records'
 

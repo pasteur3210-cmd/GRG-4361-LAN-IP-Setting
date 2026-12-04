@@ -1,7 +1,7 @@
 """Append-only attempt records, with legacy workbook compatibility."""
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
@@ -32,7 +32,19 @@ def batch_result(state, quantity):
 
 
 def local_stamp(value):
-    return datetime.fromtimestamp(value).astimezone().isoformat(timespec='seconds') if value is not None else ''
+    """Convert epoch seconds without relying on naive Windows localtime.
+
+    If the OS cannot represent the local date, retain the exact UTC instant
+    with an explicit +00:00 offset instead of dropping the record.
+    """
+    if value is None:
+        return ''
+    instant = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=value)
+    try:
+        local = instant.astimezone()
+    except (OSError, OverflowError, ValueError):
+        local = instant
+    return local.isoformat(timespec='seconds')
 
 
 def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quantity=8, mode="", source_ip="", reboot_seconds=None, confirmation_seconds=None, command_seconds=None):
