@@ -89,3 +89,18 @@ def test_wrong_device(setup, monkeypatch):
 def test_diff():
     with pytest.raises(ValueError, match='dhcp'):
         lan.verify(dict(lan.GOLDEN, dhcp='2'), lan.GOLDEN)
+
+
+def test_observe_mismatch(setup, monkeypatch):
+    observed=[]
+    other=('AABBCCDDEEFF','CMTDCCDDEEFF')
+    monkeypatch.setattr(lan,'read_actual_identity',lambda c: other)
+    with pytest.raises(ValueError,match='identity mismatch'):
+        lan.run('Setting','192.168.1.11',IDENT,'root','test',lambda s: None,factory=Client,probe=lambda _:False,observe=lambda k,v: observed.append((k,v)))
+    assert observed==[('identity',other)]
+    assert not Client.posts
+
+
+def test_read_identity_no_config_post(setup):
+    assert lan.inspect_identity('192.168.1.11','root','test',lambda s:None,factory=Client)==IDENT
+    assert not Client.posts

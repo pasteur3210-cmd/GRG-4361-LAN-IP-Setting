@@ -98,12 +98,15 @@ def occupied(ip):
     return subprocess.run(args, capture_output=True, timeout=5).returncode == 0
 
 
-def run(stage, target, identity, username, password, log, factory=RouterClient, probe=occupied):
+def run(stage, target, identity, username, password, log, factory=RouterClient, probe=occupied, observe=lambda key, value: None):
     def connect(ip):
         c = factory(ip, protocol='http', timeout=5, debug=log)
         try:
             c.login(username, password)
-            if read_actual_identity(c) != identity:
+            actual_identity = read_actual_identity(c)
+            observe('identity', actual_identity)
+            log(f'Identity at {ip}: expected {identity}; actual {actual_identity}')
+            if actual_identity != identity:
                 raise ValueError('DUT identity mismatch; BLOCKED')
             return c
         except Exception:
@@ -114,7 +117,8 @@ def run(stage, target, identity, username, password, log, factory=RouterClient, 
     c = connect(DEFAULT)
     try:
         actual, fields = snapshot(c)
-        log('Before: ' + str(actual))
+        observe('snapshot', actual)
+        log(('Readback: ' if stage == 'Reset' else 'Before: ') + str(actual))
         verify(actual, GOLDEN)
         if stage == 'Reset':
             return actual
@@ -143,6 +147,7 @@ def run(stage, target, identity, username, password, log, factory=RouterClient, 
             continue
         try:
             actual, after = snapshot(c)
+            observe('snapshot', actual)
             log('After: ' + str(actual))
             verify(actual, dict(GOLDEN, ip=target))
             verify(after, dict({k: fields[k] for k in FIELDS}, ip=target))
@@ -150,3 +155,14 @@ def run(stage, target, identity, username, password, log, factory=RouterClient, 
         finally:
             c.close()
     raise ValueError('New IP verification timeout: ' + str(last))
+
+
+def inspect_identity(ip, username, password, log, factory=RouterClient):
+    if ip not in [DEFAULT] + [f'192.168.1.{i}' for i in range(11, 19)]:
+        raise ValueError('Invalid read address')
+    c = factory(ip, protocol='http', timeout=5, debug=log)
+    try:
+        c.login(username, password)
+        return read_actual_identity(c)
+    finally:
+        c.close()

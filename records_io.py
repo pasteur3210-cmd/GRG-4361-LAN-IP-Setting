@@ -1,0 +1,72 @@
+"""Append-only attempt records, with legacy workbook compatibility."""
+import json
+import os
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.utils import get_column_letter
+from lan import GOLDEN, DEFAULT
+
+LEGACY = ['Time','Operator','Port','MAC','GPON SN','Stage','Target IP','Result','Detail','Actual']
+KEYS = list(GOLDEN)
+EXTRA = ['DUT MAC (Actual)', 'GPON SN (Actual)', 'Identity Result', 'Elapsed (s)', 'Expected IP', 'Snapshot Phase'] + [f'Actual {k}' for k in KEYS]
+HEADERS = LEGACY + EXTRA
+
+
+def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quantity=8):
+    wb = load_workbook(path) if path.exists() else Workbook()
+    ws = wb['Test Record'] if 'Test Record' in wb.sheetnames else wb.active
+    if not path.exists():
+        ws.title = 'Test Record'
+        ws.append(HEADERS)
+    elif [ws.cell(1,i).value for i in range(1,11)] != LEGACY:
+        raise ValueError('Unrecognized Test Record headers; no overwrite')
+    elif ws.max_column == 10:
+        for i, h in enumerate(EXTRA, 11):
+            ws.cell(1,i,h)
+    elif [ws.cell(1,i).value for i in range(1,len(HEADERS)+1)] != HEADERS:
+        raise ValueError('Unrecognized expanded Test Record headers; no overwrite')
+    expected = DEFAULT if record[5] == 'Reset' else record[6]
+    ident_result = ('PASS' if tuple(identity) == tuple(record[3:5]) else 'FAIL') if identity else 'Not read'
+    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [snapshot.get(k,'') for k in KEYS])
+    ws.freeze_panes = 'A2'
+    ws.auto_filter.ref = ws.dimensions
+    if 'Batch Summary' in wb.sheetnames:
+        del wb['Batch Summary']
+    summary = wb.create_sheet('Batch Summary',0)
+    summary.append(['Port','Assigned IP','MAC','GPON SN','LAN Setting','Reset Check'])
+    for i in range(quantity):
+        port = f'PB{i}'
+        d = state.get(port,{})
+        summary.append([port,f'192.168.1.{11+i}',d.get('mac',''),d.get('gpon',''),d.get('Setting','Pending'),d.get('Reset','Pending')])
+    summary.freeze_panes = 'A2'
+    for sheet in (ws,summary):
+        for cell in sheet[1]:
+            cell.fill = PatternFill('solid',fgColor='203B59')
+            cell.font = Font(color='FFFFFF',bold=True)
+        for col in sheet.columns:
+            width = min(48,max(13,max(len(str(c.value or '')) for c in col)+2))
+            sheet.column_dimensions[get_column_letter(col[0].column)].width = width
+        for row in sheet.iter_rows(min_row=2):
+            for cell in row:
+                if cell.value in ('PASS','FAIL'):
+                    cell.fill = PatternFill('solid',fgColor='D7F0DF' if cell.value=='PASS' else 'FCE0E0')
+                cell.alignment = Alignment(vertical='top')
+    tmp = path.with_suffix('.tmp.xlsx')
+    wb.save(tmp)
+    os.replace(tmp,path)
+
+
+def save_state(path,state):
+    tmp=path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(state,indent=2),encoding='utf-8')
+    os.replace(tmp,path)
+
+
+def next_port(state,stage,current,quantity):
+    ports=[f'PB{i}' for i in range(quantity)]
+    start=ports.index(current)
+    for p in ports[start+1:]+ports[:start]:
+        d=state.get(p,{})
+        if d.get(stage)!='PASS' and (stage=='Setting' or d.get('Setting')=='PASS'):
+            return p
+    return current

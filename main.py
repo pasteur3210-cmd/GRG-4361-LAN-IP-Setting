@@ -1,191 +1,340 @@
-"""GRG4361 LAN Setting V1.0.0 — engineering validation build."""
+"""GRG4361 LAN Setting V1.0.1 — engineering validation build."""
 import json
-import os
 import re
 import sys
 import threading
 import queue
+import time
 from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
-from openpyxl import Workbook, load_workbook
-from lan import run
+from lan import run, inspect_identity, DEFAULT
+from records_io import append_attempt, save_state, next_port
 
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 ROOT = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 RECORDS = ROOT / 'records'
 
 
 def main():
     RECORDS.mkdir(exist_ok=True)
-    root = tk.Tk()
-    root.title('GRG4361 LAN Setting V' + VERSION)
-    root.geometry('1000x680')
-    root.minsize(820, 600)
-    events = queue.Queue()
-    vars_ = {k: tk.StringVar(value=v) for k, v in [('PO',''), ('Batch',''), ('Operator',''), ('Username','admin'), ('Password',''), ('MAC',''), ('GPON SN',''), ('Port','PB0')]}
-    top = ttk.Frame(root, padding=12)
-    top.pack(fill='x')
-    for i, (k, v) in enumerate(vars_.items()):
-        ttk.Label(top, text=k).grid(row=i//4*2, column=i%4, sticky='w')
-        if k == 'Port':
-            entry = ttk.Combobox(top, textvariable=v, values=[f'PB{j}' for j in range(8)], state='readonly')
-        else:
-            entry = ttk.Entry(top, textvariable=v, show='*' if k == 'Password' else '')
-        entry.grid(row=i//4*2+1, column=i%4, sticky='ew', padx=3, pady=3)
-        top.columnconfigure(i%4, weight=1)
-    tree = ttk.Treeview(root, columns=('ip','mac','gpon','setting','reset'), show='tree headings', height=8)
-    tree.heading('#0', text='Port')
-    tree.column('#0', width=65, stretch=False)
-    for k, title, width in [('ip','Target IP',135),('mac','MAC',135),('gpon','GPON SN',145),('setting','LAN Setting',120),('reset','Reset Check',120)]:
-        tree.heading(k,text=title)
-        tree.column(k,width=width)
-    tree.pack(fill='x', padx=12)
-    logbox = tk.Text(root, height=10, state='disabled')
-    controls = ttk.Frame(root, padding=10)
+    root=tk.Tk()
+    root.title('GRG4361 LAN Setting V'+VERSION)
+    root.geometry('1120x740')
+    root.minsize(860,650)
+    root.configure(bg='#edf2f7')
+    style=ttk.Style(root)
+    style.theme_use('clam')
+    style.configure('.',font=('Segoe UI',10))
+    style.configure('TFrame',background='#edf2f7')
+    style.configure('TLabel',background='#edf2f7',foreground='#203b59')
+    style.configure('TLabelframe',background='#edf2f7',padding=8)
+    style.configure('TLabelframe.Label',font=('Segoe UI',10,'bold'),background='#edf2f7',foreground='#203b59')
+    style.configure('Treeview',rowheight=27,fieldbackground='white')
+    style.configure('Treeview.Heading',background='#203b59',foreground='white',font=('Segoe UI',10,'bold'))
+    style.configure('Action.TButton',font=('Segoe UI',11,'bold'),padding=9,background='#2463a3',foreground='white')
+    style.map('Action.TButton',background=[('disabled','#a5b0bc'),('active','#174a80')])
+    style.configure('TNotebook.Tab',font=('Segoe UI',11,'bold'),padding=(18,8))
+    events=queue.Queue()
+    vals={'PO':'','Batch':'','Operator':'','Username':'root','Password':'','MAC':'','GPON SN':'','Port':'PB0','Quantity':'8','Read IP':DEFAULT}
+    v={k:tk.StringVar(value=x) for k,x in vals.items()}
+    state={}
+    loaded=None
+    busy=False
+    quantity=8
+    widgets=[]
+    header=tk.Frame(root,bg='#203b59')
+    header.pack(fill='x')
+    tk.Label(header,text='GRG4361  |  LAN Setting Tool',bg='#203b59',fg='white',font=('Segoe UI',18,'bold'),padx=14,pady=9).pack(side='left')
+    tk.Label(header,text='V'+VERSION+'  •  Engineering',bg='#203b59',fg='#d5e5f5',font=('Segoe UI',10),padx=14).pack(side='right')
+    top=ttk.LabelFrame(root,text='Production & connection',padding=8)
+    top.pack(fill='x',padx=12,pady=(8,4))
+    for i,k in enumerate(('PO','Batch','Operator','Username','Password','Quantity')):
+        ttk.Label(top,text=k).grid(row=0,column=i,sticky='w',padx=3)
+        entry=ttk.Combobox(top,textvariable=v[k],values=list(range(1,9)),state='readonly',width=5) if k=='Quantity' else ttk.Entry(top,textvariable=v[k],show='*' if k=='Password' else '',width=15)
+        entry.grid(row=1,column=i,sticky='ew',padx=3)
+        widgets.append((entry,'readonly' if k=='Quantity' else 'normal'))
+        top.columnconfigure(i,weight=1 if k!='Quantity' else 0)
+    progress=ttk.Frame(root,padding=(12,4))
+    progress.pack(fill='x')
+    bars={}
+    labels={}
+    for i,(stage,title) in enumerate((('Setting','A  |  LAN IP Setting'),('Reset','B  |  Restore Default Check'))):
+        f=ttk.Frame(progress,padding=(6,0))
+        f.grid(row=0,column=i,sticky='ew')
+        progress.columnconfigure(i,weight=1)
+        labels[stage]=ttk.Label(f,text=title+'  0 / 8',font=('Segoe UI',11,'bold'))
+        labels[stage].pack(anchor='w')
+        bars[stage]=ttk.Progressbar(f,maximum=8)
+        bars[stage].pack(fill='x',pady=3)
+    notebook=ttk.Notebook(root)
+    notebook.pack(fill='x',padx=12,pady=4)
+    tab_a=ttk.Frame(notebook,padding=8)
+    tab_b=ttk.Frame(notebook,padding=8)
+    notebook.add(tab_a,text='A  LAN IP Setting')
+    notebook.add(tab_b,text='B  Restore Default Check')
+    ttk.Label(tab_a,text='Connect one default-IP DUT. Scan MAC and GPON SN, then apply.').pack(anchor='w')
+    ttk.Label(tab_b,text='Manually reset the selected DUT, wait for boot, then verify at 192.168.1.1. Read-only.').pack(anchor='w')
+    dut=ttk.LabelFrame(root,text='Current DUT / identity',padding=8)
+    dut.pack(fill='x',padx=12,pady=4)
+    target_label=ttk.Label(dut,text='Target: 192.168.1.11',font=('Segoe UI',11,'bold'))
+    target_label.grid(row=0,column=3,sticky='w',padx=5)
+    for i,k in enumerate(('Port','MAC','GPON SN')):
+        ttk.Label(dut,text={'Port':'DUT / Relay index','MAC':'Expected MAC','GPON SN':'Expected GPON SN'}[k]).grid(row=0,column=i,sticky='w',padx=3)
+        entry=ttk.Combobox(dut,textvariable=v[k],values=[f'PB{i}' for i in range(8)],state='readonly',width=12) if k=='Port' else ttk.Entry(dut,textvariable=v[k],width=23)
+        entry.grid(row=1,column=i,sticky='ew',padx=3)
+        widgets.append((entry,'readonly' if k=='Port' else 'normal'))
+        if k=='Port':
+            port_box=entry
+        dut.columnconfigure(i,weight=1)
+    read_ip=ttk.Combobox(dut,textvariable=v['Read IP'],values=[DEFAULT]+[f'192.168.1.{i}' for i in range(11,19)],state='readonly',width=17)
+    read_ip.grid(row=1,column=3,sticky='ew',padx=3)
+    widgets.append((read_ip,'readonly'))
+    actual_label=ttk.Label(dut,text='Actual MAC: —     |     Actual GPON SN: —')
+    actual_label.grid(row=2,column=0,columnspan=4,sticky='w',pady=5)
+    controls=ttk.Frame(root,padding=(12,3))
     controls.pack(fill='x')
-    logbox.pack(fill='both', expand=True, padx=12, pady=6)
-    state = {}
-    loaded = None
-    busy = False
+    result_label=tk.Label(controls,text='READY',bg='#e2e8f0',fg='#203b59',font=('Segoe UI',12,'bold'),padx=12,pady=5)
+    result_label.pack(side='right')
+    tree=ttk.Treeview(root,columns=('ip','mac','gpon','setting','reset'),show='tree headings',height=8,selectmode='browse')
+    tree.heading('#0',text='DUT')
+    tree.column('#0',width=60,stretch=False)
+    for k,title,width in [('ip','Assigned IP',125),('mac','MAC',145),('gpon','GPON SN',145),('setting','LAN Setting',115),('reset','Reset Check',115)]:
+        tree.heading(k,text=title)
+        tree.column(k,width=width,anchor='center')
+    for tag,color in [('pass','#d7f0df'),('fail','#fce0e0'),('pending','#ffffff'),('partial','#fff0d1')]:
+        tree.tag_configure(tag,background=color)
+    tree.pack(fill='x',padx=12,pady=4)
+    logframe=ttk.LabelFrame(root,text='Operation log  |  detailed HTTP in records',padding=5)
+    logframe.pack(fill='both',expand=True,padx=12,pady=(4,8))
+    logbox=tk.Text(logframe,height=4,state='disabled',font=('Consolas',10),bg='white',fg='#203b59',wrap='word')
+    scroll=ttk.Scrollbar(logframe,command=logbox.yview)
+    logbox.configure(yscrollcommand=scroll.set)
+    scroll.pack(side='right',fill='y')
+    logbox.pack(fill='both',expand=True)
 
     def show(msg):
         logbox.configure(state='normal')
-        logbox.insert('end', msg+'\n')
+        logbox.insert('end',msg+'\n')
         logbox.see('end')
         logbox.configure(state='disabled')
 
-    def refresh():
-        for j in range(8):
-            p = f'PB{j}'
-            d = state.get(p,{})
-            vals = (f'192.168.1.{11+j}',d.get('mac',''),d.get('gpon',''),d.get('Setting','Pending'),d.get('Reset','Pending'))
-            if tree.exists(p):
-                tree.item(p,values=vals)
-            else:
-                tree.insert('', 'end', iid=p, text=p, values=vals)
+    def status(text,color='#e2e8f0'):
+        result_label.configure(text=text,bg=color)
 
-    def select(_=None):
-        p = vars_['Port'].get()
-        d = state.get(p,{})
-        vars_['MAC'].set(d.get('mac',''))
-        vars_['GPON SN'].set(d.get('gpon',''))
+    def lock(flag):
+        nonlocal busy
+        busy=flag
+        for w,normal in widgets:
+            w.configure(state='disabled' if flag else normal)
+
+    def refresh():
+        for p in tree.get_children():
+            if int(p[2:])>=quantity:
+                tree.delete(p)
+        for j in range(quantity):
+            p=f'PB{j}'
+            d=state.get(p,{})
+            a,b=d.get('Setting','Pending'),d.get('Reset','Pending')
+            tag='fail' if 'FAIL' in (a,b) else 'pass' if a==b=='PASS' else 'partial' if 'PASS' in (a,b) else 'pending'
+            values=(f'192.168.1.{11+j}',d.get('mac',''),d.get('gpon',''),a,b)
+            if tree.exists(p):
+                tree.item(p,values=values,tags=(tag,))
+            else:
+                tree.insert('','end',iid=p,text=p,values=values,tags=(tag,))
+        for stage,title in [('Setting','A  |  LAN IP Setting'),('Reset','B  |  Restore Default Check')]:
+            count=sum(state.get(f'PB{i}',{}).get(stage)=='PASS' for i in range(quantity))
+            bars[stage].configure(maximum=quantity,value=count)
+            labels[stage].configure(text=f'{title}   {count} / {quantity}')
+
+    def select(*_):
+        p=v['Port'].get()
+        d=state.get(p,{})
+        v['MAC'].set(d.get('mac',''))
+        v['GPON SN'].set(d.get('gpon',''))
+        target_label.configure(text=f'Assigned: 192.168.1.{11+int(p[2:])}')
+        actual_label.configure(text='Actual MAC: —     |     Actual GPON SN: —')
+
+    def pick(_=None):
+        if not busy and tree.selection() and tree.selection()[0]!=v['Port'].get():
+            v['Port'].set(tree.selection()[0])
 
     def load():
-        nonlocal loaded, state
+        nonlocal loaded,state,quantity
         if busy:
             return
-        po,batch = (vars_[k].get().strip() for k in ('PO','Batch'))
-        if not all(re.fullmatch(r'[A-Za-z0-9_-]{1,50}', x) for x in (po,batch)):
+        po,batch=(v[k].get().strip() for k in ('PO','Batch'))
+        if not all(re.fullmatch(r'[A-Za-z0-9_-]{1,50}',x) for x in (po,batch)):
             messagebox.showerror('Error','PO and Batch: letters, numbers, hyphen, underscore only')
             return
-        loaded = RECORDS / (po+'__'+batch+'.json')
-        state = json.loads(loaded.read_text()) if loaded.exists() else {}
+        path=RECORDS/(po+'__'+batch+'.json')
+        try:
+            new=json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+            q=int(v['Quantity'].get())
+            if any(int(p[2:])>=q for p in new):
+                raise ValueError('Quantity cannot exclude an existing DUT record')
+            meta=path.with_suffix('.quantity')
+            if meta.exists() and int(meta.read_text())!=q:
+                raise ValueError('Existing batch quantity differs; select original quantity')
+            meta.write_text(str(q))
+        except Exception as exc:
+            messagebox.showerror('Load error',str(exc))
+            return
+        loaded,state,quantity=path,new,q
+        port_box.configure(values=[f'PB{i}' for i in range(q)])
+        v['Port'].set('PB0')
         refresh()
-        select()
+        status('BATCH READY')
         show('Batch loaded: '+loaded.stem)
 
-    def save():
-        temp = loaded.with_suffix('.tmp')
-        temp.write_text(json.dumps(state,indent=2),encoding='utf-8')
-        os.replace(temp,loaded)
+    def expected():
+        return re.sub(r'[:-]','',v['MAC'].get().strip()).upper(),v['GPON SN'].get().strip().upper()
+
+    def identity_display(actual,exp):
+        m,g=actual
+        actual_label.configure(text=f'Actual MAC: {m} ({"PASS" if m==exp[0] else "FAIL"})  |  GPON SN: {g} ({"PASS" if g==exp[1] else "FAIL"})')
+
+    def read():
+        if busy or not v['Password'].get():
+            return
+        ip,user,pwd=(v[k].get() for k in ('Read IP','Username','Password'))
+        exp=expected()
+        lock(True)
+        status('READING')
+        def worker():
+            try:
+                identity=inspect_identity(ip,user,pwd,lambda _:None)
+                events.put(('identity_done',(identity,exp,'')))
+            except Exception as exc:
+                events.put(('identity_done',(None,exp,str(exc))))
+        threading.Thread(target=worker,daemon=True).start()
 
     def start(stage):
-        nonlocal busy
         if busy:
             return
-        if loaded is None or loaded.stem != vars_['PO'].get().strip()+'__'+vars_['Batch'].get().strip():
-            messagebox.showerror('Error','Load Batch first')
+        if loaded is None or loaded.stem!=v['PO'].get().strip()+'__'+v['Batch'].get().strip() or int(v['Quantity'].get())!=quantity:
+            messagebox.showerror('Error','Load Batch first (matching PO / Batch / Quantity)')
             return
-        p = vars_['Port'].get()
-        mac = re.sub(r'[:-]','',vars_['MAC'].get().strip()).upper()
-        gpon = vars_['GPON SN'].get().strip().upper()
-        d = state.get(p,{})
-        if not re.fullmatch('[0-9A-F]{12}',mac) or gpon != 'CMTD'+mac[-8:] or not vars_['Operator'].get().strip() or not vars_['Password'].get():
+        p=v['Port'].get()
+        mac,gpon=expected()
+        d=state.get(p,{})
+        if not re.fullmatch('[0-9A-F]{12}',mac) or gpon!='CMTD'+mac[-8:] or not v['Operator'].get().strip() or not v['Password'].get():
             messagebox.showerror('Error','Valid MAC / GPON SN, operator and password required')
             return
-        if d and (d['mac'],d['gpon']) != (mac,gpon) or any(k!=p and v.get('mac')==mac for k,v in state.items()):
+        if (d.get('Setting')=='PASS' and (d['mac'],d['gpon'])!=(mac,gpon)) or any(k!=p and x.get('mac')==mac for k,x in state.items()):
             messagebox.showerror('Error','Batch identity conflict')
             return
-        if d.get(stage) == 'PASS' or stage=='Reset' and d.get('Setting')!='PASS':
+        if d.get(stage)=='PASS' or (stage=='Reset' and d.get('Setting')!='PASS'):
             messagebox.showerror('Error','Already PASS or Setting not completed')
             return
         if not messagebox.askyesno('Isolation required','Connect ONLY the selected DUT to the isolated PC network. Continue?'):
             return
-        target = f'192.168.1.{11+int(p[2:])}'
-        user,pwd,operator = (vars_[k].get() for k in ('Username','Password','Operator'))
+        target=f'192.168.1.{11+int(p[2:])}'
+        user,pwd,operator=(v[k].get() for k in ('Username','Password','Operator'))
+        old=dict(d)
         d.update(mac=mac,gpon=gpon)
         d[stage]='In progress'
         state[p]=d
-        save()
+        try:
+            save_state(loaded,state)
+        except OSError as exc:
+            state[p]=old
+            messagebox.showerror('Save error',str(exc))
+            return
         refresh()
-        busy=True
+        lock(True)
+        status(p+' RUNNING','#fff0d1')
+        batch_path=loaded
         def worker():
+            started=time.monotonic()
             stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-            prefix=loaded.stem+'_'+p+'_'+stage+'_'+stamp
+            prefix=batch_path.stem+'_'+p+'_'+stage+'_'+stamp
             def log(msg):
                 line=datetime.now().isoformat(timespec='seconds')+' '+msg
                 with (RECORDS/(prefix+'_Debug.log')).open('a',encoding='utf-8') as f:
                     f.write(line+'\n')
-                events.put(('log',line))
-            actual={}
-            result='FAIL'
-            detail=''
+                if not msg.startswith(('GET ','POST ')):
+                    events.put(('log',line))
+            observed={}
+            def observe(key,value):
+                if key=='snapshot':
+                    observed['phase']='After' if 'snapshot' in observed else ('Readback' if stage=='Reset' else 'Before')
+                observed[key]=value
+                if key=='identity':
+                    events.put(('identity',(value,(mac,gpon))))
+            result,detail='FAIL',''
             try:
                 log('Started '+stage+' '+p)
-                actual=run(stage,target,(mac,gpon),user,pwd,log)
+                run(stage,target,(mac,gpon),user,pwd,log,observe=observe)
                 result='PASS'
             except Exception as exc:
                 detail=str(exc)
-                log(detail)
+                try:
+                    log(detail)
+                except OSError:
+                    pass
+            elapsed=time.monotonic()-started
+            snapshot=observed.get('snapshot',{})
+            ident=observed.get('identity')
+            expected_ip=DEFAULT if stage=='Reset' else target
+            record=[stamp,operator,p,mac,gpon,stage,expected_ip,result,detail,json.dumps(snapshot)]
             try:
-                record=[stamp,operator,p,mac,gpon,stage,target,result,detail,json.dumps(actual)]
-                (RECORDS/(prefix+'_Test.log')).write_text(json.dumps(record,ensure_ascii=False),encoding='utf-8')
-                (RECORDS/(prefix+'_Execution.log')).write_text(stage+' '+result+' '+detail,encoding='utf-8')
-                path=loaded.with_suffix('.xlsx')
-                wb=load_workbook(path) if path.exists() else Workbook()
-                ws=wb.active
-                if not path.exists():
-                    ws.title='Test Record'
-                    ws.append(['Time','Operator','Port','MAC','GPON SN','Stage','Target IP','Result','Detail','Actual'])
-                    ws.freeze_panes='A2'
-                ws.append(record)
-                ws.auto_filter.ref=ws.dimensions
-                tmp=path.with_suffix('.tmp.xlsx')
-                wb.save(tmp)
-                os.replace(tmp,path)
+                (RECORDS/(prefix+'_Test.log')).write_text(json.dumps({'record':record,'actual_identity':ident,'snapshot_phase':observed.get('phase',''),'elapsed':elapsed},ensure_ascii=False),encoding='utf-8')
+                (RECORDS/(prefix+'_Execution.log')).write_text(f'{stage} {result} {elapsed:.2f}s {detail}',encoding='utf-8')
+                updated={k:dict(x) for k,x in state.items()}
+                updated[p][stage]=result
+                append_attempt(batch_path.with_suffix('.xlsx'),record,ident,snapshot,elapsed,observed.get('phase',''),updated,quantity)
             except Exception as exc:
-                result='FAIL'
-                detail='Record error: '+str(exc)
-            events.put(('done',(p,stage,result,detail)))
+                result,detail='FAIL','Record error: '+str(exc)
+            events.put(('done',(p,stage,result,detail,elapsed)))
         threading.Thread(target=worker,daemon=True).start()
 
     def poll():
-        nonlocal busy
         try:
             while True:
                 kind,value=events.get_nowait()
                 if kind=='log':
                     show(value)
+                elif kind=='identity':
+                    identity_display(*value)
+                elif kind=='identity_done':
+                    ident,exp,error=value
+                    if ident:
+                        identity_display(ident,exp)
+                        status('IDENTITY MATCH' if ident==exp else 'IDENTITY READ / CHECK', '#d7f0df' if ident==exp else '#fff0d1')
+                        show(f'Identity read: expected {exp}; actual {ident}')
+                    else:
+                        show(error)
+                        status('READ FAIL','#fce0e0')
+                    lock(False)
                 else:
-                    p,stage,result,detail=value
+                    p,stage,result,detail,elapsed=value
                     state[p][stage]=result
                     try:
-                        save()
+                        save_state(loaded,state)
                     except OSError as exc:
-                        state[p][stage]='FAIL'
-                        show('Batch save error: '+str(exc))
-                    busy=False
+                        state[p][stage]=result='FAIL'
+                        detail='Batch save error: '+str(exc)
                     refresh()
-                    show(p+' '+stage+': '+result+' '+detail)
+                    lock(False)
+                    status(f'{p} {result}  {elapsed:.1f}s','#d7f0df' if result=='PASS' else '#fce0e0')
+                    show(f'{p} {stage}: {result} ({elapsed:.1f}s) {detail}')
+                    if result=='PASS':
+                        nxt=next_port(state,stage,p,quantity)
+                        if nxt!=p:
+                            v['Port'].set(nxt)
+                            show('Ready for '+nxt)
         except queue.Empty:
             pass
         root.after(100,poll)
-    ttk.Button(controls,text='Load / Resume Batch',command=load).pack(side='left',padx=5)
-    ttk.Button(controls,text='LAN IP Setting',command=lambda:start('Setting')).pack(side='left',padx=5)
-    ttk.Button(controls,text='Restore Default Check',command=lambda:start('Reset')).pack(side='left',padx=5)
-    vars_['Port'].trace_add('write',lambda *_:select())
+
+    for text,cmd,action in [('Load / Resume Batch',load,False),('Read DUT Identity',read,False),('LAN IP Setting',lambda:start('Setting'),True),('Restore Default Check',lambda:start('Reset'),True)]:
+        b=ttk.Button(controls,text=text,command=cmd,style='Action.TButton' if action else 'TButton')
+        b.pack(side='left',padx=3)
+        widgets.append((b,'normal'))
+    tree.bind('<<TreeviewSelect>>',pick)
+    v['Port'].trace_add('write',select)
     def close():
         if busy:
             messagebox.showwarning('Busy','Wait for current DUT verification to finish')
@@ -197,5 +346,5 @@ def main():
     root.mainloop()
 
 
-if __name__ == '__main__':
+if __name__=='__main__':
     main()
