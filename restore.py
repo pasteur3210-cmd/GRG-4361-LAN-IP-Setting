@@ -6,6 +6,7 @@ from lan import DEFAULT, GOLDEN, occupied, page, snapshot, verify
 from router_oqc.client import RouterClient, RouterError
 from router_oqc.post_security import post_security_flag
 from device_identity import read_actual_identity
+from restore_timing import check_allowed, HOLD
 
 IPS = [DEFAULT] + [f'192.168.1.{i}' for i in range(11, 19)]
 RESET_PATH = 'boaform/admin/formSaveConfig'
@@ -64,7 +65,8 @@ def connect(ip, user, pwd, log, factory=RouterClient, attempts=3, sleep=time.sle
 
 
 def execute(mode, state, quantity, user, pwd, log, observe, confirm, mark_sent,
-            factory=RouterClient, probe=occupied, sleep=time.sleep, clock=time.monotonic):
+            factory=RouterClient, probe=occupied, sleep=time.sleep, clock=time.monotonic,
+            deferred=False, mark_accepted=None, wall_clock=time.time):
     ip = detect(probe)
     log('Detected IP: ' + ip)
     observe('source_ip', ip)
@@ -75,6 +77,8 @@ def execute(mode, state, quantity, user, pwd, log, observe, confirm, mark_sent,
         observe('port', p)
         target = f'192.168.1.{11+int(p[2:])}'
         if mode == 'Manual' or ip == DEFAULT:
+            if deferred:
+                check_allowed(state[p], wall_clock())
             actual, _ = snapshot(c)
             observe('snapshot', actual)
             if ip != DEFAULT:
@@ -97,10 +101,22 @@ def execute(mode, state, quantity, user, pwd, log, observe, confirm, mark_sent,
         try:
             r = c._post(RESET_PATH, data=data, allow_redirects=False, headers={'Referer': c.base_url+'saveconf.asp'})
             log(f'Reset HTTP {r.status_code}; reboot response: {"rebooting" in r.text.lower()}')
+            if deferred:
+                if r.status_code != 200 or 'rebooting' not in r.text.lower():
+                    raise ValueError('Reset response uncertain; do not resend')
+                mark_accepted(p)
+                observe('accepted', True)
         except RouterError as exc:
             log(f'Reset response uncertain: {exc}; never resend')
+            if deferred:
+                raise ValueError('Reset response uncertain; do not resend') from exc
     finally:
         c.close()
+    if deferred:
+        hold_start = clock()
+        while clock()-hold_start < HOLD:
+            sleep(min(1, HOLD-(clock()-hold_start)))
+        return p
     while clock()-started < 60:
         observe('waiting', int(clock()-started))
         sleep(min(1, max(0, 60-(clock()-started))))

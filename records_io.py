@@ -5,12 +5,13 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from lan import GOLDEN, DEFAULT
+from restore_timing import stamp, view
 
 LEGACY = ['Time','Operator','Port','MAC','GPON SN','Stage','Target IP','Result','Detail','Actual']
 KEYS = list(GOLDEN)
 EXTRA = ['DUT MAC (Actual)', 'GPON SN (Actual)', 'Identity Result', 'Elapsed (s)', 'Expected IP', 'Snapshot Phase'] + [f'Actual {k}' for k in KEYS]
 HEADERS = LEGACY + EXTRA
-RESTORE_EXTRA = ['Restore Mode', 'Detected IP', 'Reboot + Verification (s)']
+RESTORE_EXTRA = ['Restore Mode', 'Detected IP', 'Reboot + Verification (s)', 'Reset Start UTC', 'Reset Accepted UTC', 'Ready Time UTC', 'Check Time UTC']
 
 
 def display_value(key,value):
@@ -35,19 +36,21 @@ def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quan
         if ws.cell(1,i).value not in (None,h):
             raise ValueError('Unexpected restore record headers')
         ws.cell(1,i,h)
-    expected = DEFAULT if record[5] == 'Reset' else record[6]
+    expected = DEFAULT if record[5] in ('Reset','Web Reset') else record[6]
+    d = state.get(record[2],{})
+    milestones = [stamp(d.get(k)) for k in ('reset_started','reset_accepted','reset_ready','check_time')]
     ident_result = ('PASS' if tuple(identity) == tuple(record[3:5]) else 'FAIL') if identity else 'Not read'
-    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [display_value(k,snapshot.get(k,'')) for k in KEYS] + [mode,source_ip,reboot_seconds])
+    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [display_value(k,snapshot.get(k,'')) for k in KEYS] + [mode,source_ip,reboot_seconds] + milestones)
     ws.freeze_panes = 'A2'
     ws.auto_filter.ref = ws.dimensions
     if 'Batch Summary' in wb.sheetnames:
         del wb['Batch Summary']
     summary = wb.create_sheet('Batch Summary',0)
-    summary.append(['Port','Assigned IP','MAC','GPON SN','LAN Setting','Reset Check'])
+    summary.append(['Port','Assigned IP','MAC','GPON SN','LAN Setting','Reset Check','Restore Status','Reset Start UTC','Ready Time UTC','Check Time UTC'])
     for i in range(quantity):
         port = f'PB{i}'
         d = state.get(port,{})
-        summary.append([port,f'192.168.1.{11+i}',d.get('mac',''),d.get('gpon',''),d.get('Setting','Pending'),d.get('Reset','Pending')])
+        summary.append([port,f'192.168.1.{11+i}',d.get('mac',''),d.get('gpon',''),d.get('Setting','Pending'),d.get('Reset','Pending'),view(d)[1],stamp(d.get('reset_started')),stamp(d.get('reset_ready')),stamp(d.get('check_time'))])
     summary.freeze_panes = 'A2'
     for sheet in (ws,summary):
         for cell in sheet[1]:
