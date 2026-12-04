@@ -10,9 +10,15 @@ LEGACY = ['Time','Operator','Port','MAC','GPON SN','Stage','Target IP','Result',
 KEYS = list(GOLDEN)
 EXTRA = ['DUT MAC (Actual)', 'GPON SN (Actual)', 'Identity Result', 'Elapsed (s)', 'Expected IP', 'Snapshot Phase'] + [f'Actual {k}' for k in KEYS]
 HEADERS = LEGACY + EXTRA
+RESTORE_EXTRA = ['Restore Mode', 'Detected IP', 'Reboot + Verification (s)']
 
 
-def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quantity=8):
+def display_value(key,value):
+    labels = {'lla': {'0':'Auto','1':'Manual'}, 'snoop': {'0':'Disabled','1':'Enabled'}, 'dhcp': {'0':'NONE','1':'DHCP Relay','2':'DHCP Server'}}
+    return labels.get(key,{}).get(value,value)
+
+
+def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quantity=8, mode="", source_ip="", reboot_seconds=None):
     wb = load_workbook(path) if path.exists() else Workbook()
     ws = wb['Test Record'] if 'Test Record' in wb.sheetnames else wb.active
     if not path.exists():
@@ -25,9 +31,13 @@ def append_attempt(path, record, identity, snapshot, elapsed, phase, state, quan
             ws.cell(1,i,h)
     elif [ws.cell(1,i).value for i in range(1,len(HEADERS)+1)] != HEADERS:
         raise ValueError('Unrecognized expanded Test Record headers; no overwrite')
+    for i,h in enumerate(RESTORE_EXTRA,len(HEADERS)+1):
+        if ws.cell(1,i).value not in (None,h):
+            raise ValueError('Unexpected restore record headers')
+        ws.cell(1,i,h)
     expected = DEFAULT if record[5] == 'Reset' else record[6]
     ident_result = ('PASS' if tuple(identity) == tuple(record[3:5]) else 'FAIL') if identity else 'Not read'
-    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [snapshot.get(k,'') for k in KEYS])
+    ws.append(record + [*(identity or ('','')), ident_result, round(elapsed,2), expected, phase] + [display_value(k,snapshot.get(k,'')) for k in KEYS] + [mode,source_ip,reboot_seconds])
     ws.freeze_panes = 'A2'
     ws.auto_filter.ref = ws.dimensions
     if 'Batch Summary' in wb.sheetnames:

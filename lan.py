@@ -95,7 +95,9 @@ def occupied(ip):
             pass
     import os
     args = ['ping', '-n', '1', '-w', '800', ip] if os.name == 'nt' else ['ping', '-c', '1', '-W', '1', ip]
-    return subprocess.run(args, capture_output=True, timeout=5).returncode == 0
+    result = subprocess.run(args, capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # Windows ping can exit 0 on an ICMP unreachable response. Require an echo reply.
+    return bool(re.search(rb"\bttl[= ]\s*\d+", result.stdout, re.I))
 
 
 def run(stage, target, identity, username, password, log, factory=RouterClient, probe=occupied, observe=lambda key, value: None):

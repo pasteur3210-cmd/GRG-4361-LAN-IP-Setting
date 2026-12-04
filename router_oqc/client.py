@@ -256,7 +256,7 @@ class RouterClient:
         except requests.Timeout as exc:
             raise RouterError("CONNECT_TIMEOUT", "連線逾時") from exc
         except requests.ConnectionError as exc:
-            if self._is_bad_status_line(exc) and not (method == "POST" and path == "boaform/formTcpipLanSetup"):
+            if self._is_bad_status_line(exc) and not (method == "POST" and path in ("boaform/formTcpipLanSetup", "boaform/admin/formSaveConfig")):
                 self.debug("requests received BadStatusLine; switching to legacy transport")
                 try:
                     response = self._legacy_raw_request(method, url, data=data, headers=headers)

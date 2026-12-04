@@ -1,0 +1,15 @@
+<form action="/boaform/admin/formSaveConfig" method="POST" name="resetConfig">
+<div class="data_common data_common_notitle">
+<table>
+<tr>
+<th width="40%">Reset Settings to Default:</th>
+<td width="60%">
+<input class="inner_btn" name="reset" onclick="return resetClick(this)" type="submit" value="Reset"/>
+<input class="inner_btn" name="submit-url" type="hidden" value="/saveconf.asp"/>
+</td>
+<input name="postSecurityFlag" type="hidden" value=""/>
+</tr>
+</table>
+</div>
+<input name="csrftoken" type="hidden" value="TEST_TOKEN">
+</input></form>

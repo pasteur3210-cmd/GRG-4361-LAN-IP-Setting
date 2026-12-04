@@ -1,4 +1,4 @@
-"""GRG4361 LAN Setting V1.0.1 — engineering validation build."""
+"""GRG4361 LAN Setting V1.0.2 — engineering validation build."""
 import json
 import re
 import sys
@@ -10,9 +10,10 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, messagebox
 from lan import run, inspect_identity, DEFAULT
+from restore import execute as restore_execute
 from records_io import append_attempt, save_state, next_port
 
-VERSION = '1.0.1'
+VERSION = '1.0.2'
 ROOT = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 RECORDS = ROOT / 'records'
 
@@ -21,7 +22,7 @@ def main():
     RECORDS.mkdir(exist_ok=True)
     root=tk.Tk()
     root.title('GRG4361 LAN Setting V'+VERSION)
-    root.geometry('1120x740')
+    root.geometry('1240x820')
     root.minsize(860,650)
     root.configure(bg='#edf2f7')
     style=ttk.Style(root)
@@ -35,6 +36,7 @@ def main():
     style.configure('Treeview.Heading',background='#203b59',foreground='white',font=('Segoe UI',10,'bold'))
     style.configure('Action.TButton',font=('Segoe UI',11,'bold'),padding=9,background='#2463a3',foreground='white')
     style.map('Action.TButton',background=[('disabled','#a5b0bc'),('active','#174a80')])
+    style.configure('Green.Horizontal.TProgressbar',background='#269568',troughcolor='#dce5ed',lightcolor='#269568',darkcolor='#269568')
     style.configure('TNotebook.Tab',font=('Segoe UI',11,'bold'),padding=(18,8))
     events=queue.Queue()
     vals={'PO':'','Batch':'','Operator':'','Username':'root','Password':'','MAC':'','GPON SN':'','Port':'PB0','Quantity':'8','Read IP':DEFAULT}
@@ -66,7 +68,7 @@ def main():
         progress.columnconfigure(i,weight=1)
         labels[stage]=ttk.Label(f,text=title+'  0 / 8',font=('Segoe UI',11,'bold'))
         labels[stage].pack(anchor='w')
-        bars[stage]=ttk.Progressbar(f,maximum=8)
+        bars[stage]=ttk.Progressbar(f,maximum=8,style='Green.Horizontal.TProgressbar')
         bars[stage].pack(fill='x',pady=3)
     notebook=ttk.Notebook(root)
     notebook.pack(fill='x',padx=12,pady=4)
@@ -75,7 +77,7 @@ def main():
     notebook.add(tab_a,text='A  LAN IP Setting')
     notebook.add(tab_b,text='B  Restore Default Check')
     ttk.Label(tab_a,text='Connect one default-IP DUT. Scan MAC and GPON SN, then apply.').pack(anchor='w')
-    ttk.Label(tab_b,text='Manually reset the selected DUT, wait for boot, then verify at 192.168.1.1. Read-only.').pack(anchor='w')
+    ttk.Label(tab_b,text='Connect any one DUT. Auto-match Batch identity; Web Reset or independent read-only check.').pack(anchor='w')
     dut=ttk.LabelFrame(root,text='Current DUT / identity',padding=8)
     dut.pack(fill='x',padx=12,pady=4)
     target_label=ttk.Label(dut,text='Target: 192.168.1.11',font=('Segoe UI',11,'bold'))
@@ -97,6 +99,8 @@ def main():
     controls.pack(fill='x')
     result_label=tk.Label(controls,text='READY',bg='#e2e8f0',fg='#203b59',font=('Segoe UI',12,'bold'),padx=12,pady=5)
     result_label.pack(side='right')
+    reset_controls=ttk.Frame(root,padding=(12,3))
+    reset_controls.pack(fill='x')
     tree=ttk.Treeview(root,columns=('ip','mac','gpon','setting','reset'),show='tree headings',height=8,selectmode='browse')
     tree.heading('#0',text='DUT')
     tree.column('#0',width=60,stretch=False)
@@ -290,12 +294,116 @@ def main():
             events.put(('done',(p,stage,result,detail,elapsed)))
         threading.Thread(target=worker,daemon=True).start()
 
+    def start_restore(mode):
+        if busy:
+            return
+        if loaded is None or loaded.stem != v['PO'].get().strip()+'__'+v['Batch'].get().strip() or int(v['Quantity'].get()) != quantity:
+            messagebox.showerror('Error','Load matching Batch first')
+            return
+        if not v['Operator'].get().strip() or not v['Password'].get():
+            messagebox.showerror('Error','Operator and password required')
+            return
+        if not messagebox.askyesno('Isolation required','Connect ONLY ONE DUT directly to the PC. All other DUTs must be disconnected. Continue?'):
+            return
+        user,pwd,operator=(v[k].get() for k in ('Username','Password','Operator'))
+        batch_path=loaded
+        copy_state={k:dict(x) for k,x in state.items()}
+        lock(True)
+        status('DETECTING DUT','#fff0d1')
+        def worker():
+            started=time.monotonic()
+            stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+            prefix=batch_path.stem+'_'+mode+'_'+stamp
+            obs={}
+            def log(msg):
+                line=datetime.now().isoformat(timespec='seconds')+' '+msg
+                with (RECORDS/(prefix+'_Debug.log')).open('a',encoding='utf-8') as f:
+                    f.write(line+'\n')
+                events.put(('log',line))
+            def observe(key,value):
+                obs[key]=value
+                if key=='waiting':
+                    events.put(('waiting',value))
+                elif key=='port':
+                    events.put(('detected',(value,obs.get('identity'),obs.get('source_ip'))))
+            def confirm(p,ip,ident):
+                reply=queue.Queue()
+                events.put(('confirm_reset',(p,ip,ident,reply)))
+                return reply.get()
+            def mark_sent(p):
+                obs['sent']=True
+                copy_state[p]['reset_sent']=True
+                copy_state[p]['Reset']='In progress'
+                save_state(batch_path,copy_state)
+            result,detail='FAIL',''
+            try:
+                log('Started '+mode+' Restore Default')
+                restore_execute(mode,copy_state,quantity,user,pwd,log,observe,confirm,mark_sent)
+                result='PASS'
+            except Exception as exc:
+                detail=str(exc)
+                try:
+                    log(detail)
+                except OSError:
+                    pass
+            p=obs.get('port','UNMATCHED')
+            elapsed=time.monotonic()-started
+            d=copy_state.get(p,{})
+            ident=obs.get('identity')
+            snap=obs.get('snapshot',{})
+            # Blocked/cancelled attempts must not overwrite prior results.
+            if p in copy_state and (obs.get('sent') or ('BLOCKED' not in detail and 'Cancelled' not in detail)):
+                d['Reset']=result
+                if result=='PASS':
+                    d.pop('reset_sent',None)
+            record=[stamp,operator,p,d.get('mac',''),d.get('gpon',''),'Reset',DEFAULT,result,mode+': '+detail,json.dumps(snap)]
+            try:
+                (RECORDS/(prefix+'_Test.log')).write_text(json.dumps({'record':record,'observed':obs,'elapsed':elapsed}),encoding='utf-8')
+                (RECORDS/(prefix+'_Execution.log')).write_text(f'{mode} {p} {result} {elapsed:.2f}s {detail}',encoding='utf-8')
+                append_attempt(batch_path.with_suffix('.xlsx'),record,ident,snap,elapsed,'Readback',copy_state,quantity,mode=mode,source_ip=obs.get('source_ip',''),reboot_seconds=obs.get('reboot_seconds'))
+                save_state(batch_path,copy_state)
+            except Exception as exc:
+                result,detail='FAIL','Record error: '+str(exc)
+                if p in copy_state:
+                    copy_state[p]['Reset']='FAIL'
+                try:
+                    save_state(batch_path,copy_state)
+                except OSError:
+                    pass
+            events.put(('restore_done',(copy_state,p,result,detail,elapsed,ident)))
+        threading.Thread(target=worker,daemon=True).start()
+
     def poll():
         try:
             while True:
                 kind,value=events.get_nowait()
                 if kind=='log':
                     show(value)
+                elif kind=='detected':
+                    p,ident,ip=value
+                    v['Port'].set(p)
+                    v['Read IP'].set(ip)
+                    identity_display(ident,(state[p]['mac'],state[p]['gpon']))
+                    status(f'{p} MATCH','#d7f0df')
+                elif kind=='waiting':
+                    status(f'Reboot {value}/120s','#fff0d1')
+                elif kind=='confirm_reset':
+                    p,ip,ident,reply=value
+                    reply.put(messagebox.askyesno('Factory Reset',f'Reset {p} at {ip}?\nMAC: {ident[0]}\nGPON SN: {ident[1]}\nAll settings will be reset.'))
+                elif kind=='restore_done':
+                    updated,p,result,detail,elapsed,ident=value
+                    state.clear()
+                    state.update(updated)
+                    refresh()
+                    if p in state:
+                        v['Port'].set(p)
+                        if result=='PASS':
+                            v['Read IP'].set(DEFAULT)
+                        if ident:
+                            identity_display(ident,(state[p]['mac'],state[p]['gpon']))
+                    lock(False)
+                    status(f'{p} {result} {elapsed:.1f}s','#d7f0df' if result=='PASS' else '#fce0e0')
+                    show(f'{p} Restore: {result} {detail}')
                 elif kind=='identity':
                     identity_display(*value)
                 elif kind=='identity_done':
@@ -329,8 +437,12 @@ def main():
             pass
         root.after(100,poll)
 
-    for text,cmd,action in [('Load / Resume Batch',load,False),('Read DUT Identity',read,False),('LAN IP Setting',lambda:start('Setting'),True),('Restore Default Check',lambda:start('Reset'),True)]:
+    for text,cmd,action in [('Load / Resume Batch',load,False),('Read DUT Identity',read,False),('LAN IP Setting',lambda:start('Setting'),True)]:
         b=ttk.Button(controls,text=text,command=cmd,style='Action.TButton' if action else 'TButton')
+        b.pack(side='left',padx=3)
+        widgets.append((b,'normal'))
+    for text,mode in [('Auto Web Restore Default','Web'),('Restore Default Check (Read-Only)','Manual')]:
+        b=ttk.Button(reset_controls,text=text,command=lambda m=mode:start_restore(m),style='Action.TButton')
         b.pack(side='left',padx=3)
         widgets.append((b,'normal'))
     tree.bind('<<TreeviewSelect>>',pick)
