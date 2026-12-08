@@ -1,4 +1,4 @@
-"""GRG4361 LAN Setting V1.0.6 — engineering validation build."""
+"""GRG4361 LAN Setting V1.0.7 — engineering validation build."""
 import json
 import re
 import sys
@@ -13,8 +13,9 @@ from lan import run, inspect_identity, DEFAULT
 from restore import execute as restore_execute
 from records_io import append_attempt, save_state, next_port, batch_result
 from restore_timing import begin, accept, view
+from network_ready import check_network, NetworkConfigurationError
 
-VERSION = '1.0.6'
+VERSION = '1.0.7'
 ROOT = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 RECORDS = ROOT / 'records'
 
@@ -177,6 +178,14 @@ def main():
         if not busy and tree.selection() and tree.selection()[0]!=v['Port'].get():
             v['Port'].set(tree.selection()[0])
 
+    def network_preflight():
+        try:
+            check_network(show)
+        except NetworkConfigurationError as exc:
+            messagebox.showerror('Network Configuration Error', str(exc))
+            return False
+        return True
+
     def load():
         nonlocal loaded,state,quantity
         if busy:
@@ -187,6 +196,8 @@ def main():
             return
         if not all(re.fullmatch(r'[A-Za-z0-9_-]{1,50}',x) for x in (po,batch)):
             messagebox.showerror('Error','PO and Batch: letters, numbers, hyphen, underscore only')
+            return
+        if not network_preflight():
             return
         path=RECORDS/(po+'__'+batch+'.json')
         try:
@@ -257,6 +268,8 @@ def main():
             return
         if not messagebox.askyesno('Isolation required','Connect ONE DUT only. Keep other DUT network cables disconnected. Continue?'):
             return
+        if not network_preflight():
+            return
         target=f'192.168.1.{11+int(p[2:])}'
         user,pwd,operator=(v[k].get() for k in ('Username','Password','Operator'))
         old=dict(d)
@@ -296,7 +309,7 @@ def main():
             result,detail='FAIL',''
             try:
                 log('Started '+stage+' '+p)
-                run(stage,target,(mac,gpon),user,pwd,log,observe=observe)
+                run(stage,target,(mac,gpon),user,pwd,log,observe=observe,guard=check_network)
                 result='PASS'
             except Exception as exc:
                 detail=str(exc).replace(pwd,'[REDACTED]')
@@ -335,6 +348,8 @@ def main():
         if not messagebox.askyesno('Isolation required','Connect ONE DUT only. Keep other DUT network cables disconnected. Continue?'):
             return
         user,pwd,operator=(v[k].get() for k in ('Username','Password','Operator'))
+        if not network_preflight():
+            return
         batch_path=loaded
         copy_state={k:dict(x) for k,x in state.items()}
         lock(True)
@@ -351,7 +366,9 @@ def main():
                 events.put(('log',line))
             def observe(key,value):
                 obs[key]=value
-                if key=='waiting':
+                if key=='connection':
+                    events.put(('connection',value))
+                elif key=='waiting':
                     events.put(('waiting',value))
                 elif key=='port':
                     events.put(('detected',(value,obs.get('identity'),obs.get('source_ip'))))
@@ -377,7 +394,7 @@ def main():
             try:
                 log('Started '+mode+' Restore Default')
                 restore_execute(mode,copy_state,quantity,user,pwd,log,observe,confirm,mark_sent,
-                                deferred=True,mark_accepted=mark_accepted)
+                                deferred=True,mark_accepted=mark_accepted,guard=check_network)
                 result='Reset accepted' if obs.get('accepted') else 'PASS'
             except Exception as exc:
                 detail=str(exc).replace(pwd,'[REDACTED]')
@@ -454,6 +471,8 @@ def main():
                     lock(False)
                     status(f'{p} '+('UNPLUG RJ-45 ONLY' if result=='Reset accepted' else f'{result} {elapsed:.1f}s'),'#d7f0df' if result=='PASS' else '#fff0bd' if result=='Reset accepted' else '#fce0e0')
                     show(f'{p} Restore: {result} {detail}')
+                    if 'BLOCKED' in detail or 'DUT connection timeout' in detail:
+                        messagebox.showerror('Restore blocked / connection error', detail)
                 elif kind=='identity':
                     identity_display(*value)
                 elif kind=='identity_done':
@@ -478,6 +497,8 @@ def main():
                     lock(False)
                     status(f'{p} {result}  {elapsed:.1f}s','#d7f0df' if result=='PASS' else '#fce0e0')
                     show(f'{p} {stage}: {result} ({elapsed:.1f}s) {detail}')
+                    if 'PC IP conflict' in detail or 'PC adapter inventory' in detail:
+                        messagebox.showerror('Network Configuration Error', detail)
                     if result=='PASS':
                         nxt=next_port(state,stage,p,quantity)
                         if nxt!=p:

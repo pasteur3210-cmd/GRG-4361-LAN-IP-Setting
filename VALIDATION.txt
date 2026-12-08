@@ -1,10 +1,9 @@
-V1.0.6 validation — 2026-12-08
-Environment Linux Python 3.13.5, pytest 9.0.2, Xvfb
-Baseline unmodified V1.0.5: 77 passed
-V1.0.6 1920x1080: 90 passed in 1.84s
-V1.0.6 1366x768: 88 passed, 2 skipped in 1.53s (high DPI tests pass at 1080p)
+V1.0.7 local validation — 2026-12-08
+Linux Python 3.13.5; Xvfb; psutil 7.2.2
+Baseline V1.0.6: 90 passed in 2.07s
+V1.0.7 1920x1080: 123 passed in 2.63s
+V1.0.7 1366x768: 121 passed, 2 skipped in 1.74s (high DPI tests passed at 1080p)
 Compileall: PASS
-Ruff: NOT RUN (module unavailable); CI gate retained
-Windows Python 3.11 / EXE: pending GitHub Actions
-Hardware: pending, no physical DUT available in local environment
-New regression tests cover 4 transport errors, deadline, 3 non-transient errors, identity mismatch, write response loss/no repeat, 8 sequential DUTs, ARP read-only and failure tolerance.
+Ruff: unavailable locally; CI gate retained
+Windows Python 3.11, native adapter enumeration and EXE: pending GitHub CI / hardware
+Tests simulate empty scans, transient login failures, eight-port order, reserved IPs, disabled adapter, multi-IP block, and write prevention.

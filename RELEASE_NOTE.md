@@ -1,3 +1,10 @@
+# V1.0.7 — Network readiness and adapter conflict safeguards
+- Base V1.0.6; field reports: empty IP discovery on Web Reset and Default Check; PC secondary adapter .15 caused false multi-IP detection.
+- Shared restore discovery/login retry budget 30s, 2s interval, up to 5s per HTTP request. Immediate block on multiple IPs or non-transient login failure.
+- Read-only adapter enumeration via psutil, block active reserved IPv4 addresses at batch load and production actions, recheck before writes. Same-subnet multi-adapter warning in diagnostics.
+- Existing layout, button labels, timing, identity checks, payloads, Excel schema unchanged. New status messages and error dialogs only.
+- 90 baseline + 33 new tests passed at 1080p. 121 passed, 2 high-DPI skips at 768p; both passed at 1080p. Native Windows and hardware pending.
+
 # V1.0.6 — Initial connection retry hotfix
 - Base: V1.0.5. Field record 2026-12-08 PB1 initial GET /admin/login.asp timed out after 5 seconds before any configuration write. Underlying ARP/link cause not established.
 - Retry only transient RouterError transport failures during initial login/identity connection for LAN Setting. New session per attempt; 30s retry budget, 2s interval, up to 5s per HTTP request. Multi-request transport can overrun the retry budget; late successful initial connection is closed without writing.

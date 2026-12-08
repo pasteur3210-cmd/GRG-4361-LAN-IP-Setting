@@ -2,7 +2,8 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from bs4 import BeautifulSoup
-from lan import DEFAULT, GOLDEN, occupied, page, snapshot, verify
+from lan import (DEFAULT, GOLDEN, occupied, page, snapshot, verify, log_arp,
+                 INITIAL_WAIT, INITIAL_RETRY_INTERVAL, TRANSIENT_CONNECTION_CODES)
 from router_oqc.client import RouterClient, RouterError
 from router_oqc.post_security import post_security_flag
 from device_identity import read_actual_identity
@@ -42,9 +43,13 @@ def match_port(state, identity, quantity):
     return p
 
 
-def detect(probe=occupied):
+def scan(probe=occupied):
     with ThreadPoolExecutor(max_workers=9) as pool:
-        found = [ip for ip, yes in zip(IPS, pool.map(probe, IPS)) if yes]
+        return [ip for ip, yes in zip(IPS, pool.map(probe, IPS)) if yes]
+
+
+def detect(probe=occupied):
+    found = scan(probe)
     if len(found) != 1:
         raise ValueError(f'Expected one isolated DUT; detected {found}; BLOCKED')
     return found[0]
@@ -64,13 +69,57 @@ def connect(ip, user, pwd, log, factory=RouterClient, attempts=3, sleep=time.sle
             sleep(5)
 
 
+def ready_connection(user, pwd, log, observe, factory, probe, sleep, clock, guard):
+    """Repeat discovery and transient login errors, never configuration writes."""
+    deadline = clock() + INITIAL_WAIT
+    attempt = 0
+    last = 'DUT not detected'
+    while clock() < deadline:
+        attempt += 1
+        guard(log)
+        observe('connection', f'Detecting DUT ({attempt})')
+        found = scan(probe)
+        log(f'DUT discovery attempt {attempt}: detected {found}')
+        if len(found) > 1:
+            raise ValueError(f'Expected one isolated DUT; detected {found}; BLOCKED')
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        if found:
+            ip = found[0]
+            c = factory(ip, protocol='http', timeout=min(5.0, remaining), debug=log)
+            try:
+                c.login(user, pwd)
+                ident = read_actual_identity(c)
+            except Exception as exc:
+                c.close()
+                if not isinstance(exc, RouterError) or exc.code not in TRANSIENT_CONNECTION_CODES:
+                    raise
+                last = f'{exc.code}: {exc}'
+                log(f'DUT connection retry {attempt}: {last}')
+                log_arp(ip, log)
+            else:
+                if clock() >= deadline:
+                    c.close()
+                    last = 'HTTP connection exceeded time budget'
+                    break
+                log(f'DUT connection ready: attempt {attempt}')
+                return ip, c, ident
+        else:
+            last = 'DUT not detected'
+        remaining = deadline - clock()
+        if remaining > 0:
+            observe('connection', f'Retrying DUT ({attempt})')
+            sleep(min(INITIAL_RETRY_INTERVAL, remaining))
+    raise RouterError('CONNECT_TIMEOUT', f'DUT connection timeout (30s): {last}; no configuration written')
+
+
 def execute(mode, state, quantity, user, pwd, log, observe, confirm, mark_sent,
             factory=RouterClient, probe=occupied, sleep=time.sleep, clock=time.monotonic,
-            deferred=False, mark_accepted=None, wall_clock=time.time):
-    ip = detect(probe)
+            deferred=False, mark_accepted=None, wall_clock=time.time, guard=lambda log: None):
+    ip, c, ident = ready_connection(user, pwd, log, observe, factory, probe, sleep, clock, guard)
     log('Detected IP: ' + ip)
     observe('source_ip', ip)
-    c, ident = connect(ip, user, pwd, log, factory, sleep=sleep)
     try:
         observe('identity', ident)
         p = match_port(state, ident, quantity)
@@ -93,6 +142,7 @@ def execute(mode, state, quantity, user, pwd, log, observe, confirm, mark_sent,
             raise ValueError('Default IP occupied; BLOCKED')
         if not confirm(p, ip, ident):
             raise ValueError('Cancelled; no reset sent')
+        guard(log)
         if read_actual_identity(c) != ident or probe(DEFAULT):
             raise ValueError('Identity changed or default IP occupied; BLOCKED')
         data = reset_payload(page(c, 'saveconf.asp'))

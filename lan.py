@@ -150,7 +150,7 @@ def initial_connection(connect, log, observe, clock=time.monotonic, sleep=time.s
     raise RouterError('CONNECT_TIMEOUT', f'Initial DUT connection timeout (30s); no configuration written; last: {last}')
 
 
-def run(stage, target, identity, username, password, log, factory=RouterClient, probe=occupied, observe=lambda key, value: None):
+def run(stage, target, identity, username, password, log, factory=RouterClient, probe=occupied, observe=lambda key, value: None, guard=lambda log: None):
     def connect(ip, timeout=5):
         c = factory(ip, protocol='http', timeout=timeout, debug=log)
         try:
@@ -166,6 +166,7 @@ def run(stage, target, identity, username, password, log, factory=RouterClient, 
             raise
     if stage not in ('Setting', 'Reset') or target not in [f'192.168.1.{i}' for i in range(11, 19)]:
         raise ValueError('Invalid stage/target')
+    guard(log)
     c = initial_connection(connect, log, observe, clock=time.monotonic, sleep=time.sleep) if stage == 'Setting' else connect(DEFAULT)
     try:
         actual, fields = snapshot(c)
@@ -174,6 +175,7 @@ def run(stage, target, identity, username, password, log, factory=RouterClient, 
         verify(actual, GOLDEN)
         if stage == 'Reset':
             return actual
+        guard(log)
         if probe(target):
             raise ValueError('Target IP responds; BLOCKED')
         # Re-read form last so token comes from the active session and current page.

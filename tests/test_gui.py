@@ -19,5 +19,5 @@ def test_gui_startup(tmp_path, monkeypatch):
         root.destroy()
     root.after(100,check)
     main.main()
-    assert '1.0.6' in captured[0]
+    assert '1.0.7' in captured[0]
     assert captured[1]>=860
