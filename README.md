@@ -1,6 +1,6 @@
-# GRG4361 LAN Setting V1.0.5 — Engineering validation
+# GRG4361 LAN Setting V1.0.6 — Engineering validation
 
-Base: V1.0.3. Factory capacity 1–8 (default 8). This release separates Web Reset submission from independent Default Check so up to eight DUTs can reboot concurrently while only one DUT is physically connected to the PC. No new device access path or LAN setting payload is introduced.
+Base: V1.0.5 (connection retry hotfix). Factory capacity 1–8 (default 8). This release separates Web Reset submission from independent Default Check so up to eight DUTs can reboot concurrently while only one DUT is physically connected to the PC. No new device access path or LAN setting payload is introduced.
 
 ## Build
 Extract Clean GitHub Upload and upload all files including `.github/workflows/build.yml` to the existing LAN Tool repository. Actions → GRG4361 LAN Windows Build → Run workflow. Python 3.11, Ruff, pytest, compileall and PyInstaller are CI gates. Download EXE only after success. Back up existing `records` and retain it beside the EXE. Close Excel and Edge DUT sessions. Never run two instances on the same records.
@@ -26,3 +26,6 @@ Load / Resume Batch is in Production Information. Read DUT Identity and Operatio
 V1.0.5: Windows-compatible milestone time conversion. If OS local conversion fails, the timestamp retains its exact UTC instant with explicit +00:00 offset. No change to DUT operations.
 
 V1.0.5 local regression: 77 passed; Windows CI and Ruff pending. Prior V1.0.4 results are historical.
+
+## V1.0.6 initial connection retry
+LAN IP Setting automatically retries transient transport errors before any configuration write, with a 30-second retry budget, up to 5 seconds per request and a 2-second retry interval. A fresh session is used each time. A multi-request HTTP attempt can extend wall-clock time; no configuration write is initiated after a failed/expired initial connection. Authentication, identity and parser errors are not retried. Windows read-only ARP diagnostics are recorded on transport failure; no cache is cleared. No change to the SOP steps, layout, restore timing, write payload or Default Check. See VALIDATION.txt for local results.

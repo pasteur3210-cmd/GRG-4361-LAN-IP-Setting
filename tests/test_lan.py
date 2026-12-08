@@ -96,7 +96,7 @@ def test_observe_mismatch(setup, monkeypatch):
     other=('AABBCCDDEEFF','CMTDCCDDEEFF')
     monkeypatch.setattr(lan,'read_actual_identity',lambda c: other)
     with pytest.raises(ValueError,match='identity mismatch'):
-        lan.run('Setting','192.168.1.11',IDENT,'root','test',lambda s: None,factory=Client,probe=lambda _:False,observe=lambda k,v: observed.append((k,v)))
+        lan.run('Setting','192.168.1.11',IDENT,'root','test',lambda s: None,factory=Client,probe=lambda _:False,observe=lambda k,v: observed.append((k,v)) if k!='connection' else None)
     assert observed==[('identity',other)]
     assert not Client.posts
 

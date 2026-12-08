@@ -1,9 +1,10 @@
-V1.0.5 LOCAL VALIDATION — Python 3.13.5 Linux
-1920x1080 Xvfb: 77 passed in 1.42s (65 original + 12 new)
-1366x768 Xvfb: 75 passed, 2 skipped in 1.14s (high-DPI tests passed above)
-TZ=America/Los_Angeles targeted original failures + new timestamp tests: 14 passed in 0.33s
-compileall: PASS
-Original failing test files unchanged; original GUI test version assertion updated only.
-All DUT communication and timing modules unchanged; only records_io timestamp function and version metadata changed in runtime code.
-Ruff: NOT RUN (not installed locally)
-Windows Python 3.11 / EXE / physical acceptance: NOT RUN
+V1.0.6 validation — 2026-12-08
+Environment Linux Python 3.13.5, pytest 9.0.2, Xvfb
+Baseline unmodified V1.0.5: 77 passed
+V1.0.6 1920x1080: 90 passed in 1.84s
+V1.0.6 1366x768: 88 passed, 2 skipped in 1.53s (high DPI tests pass at 1080p)
+Compileall: PASS
+Ruff: NOT RUN (module unavailable); CI gate retained
+Windows Python 3.11 / EXE: pending GitHub Actions
+Hardware: pending, no physical DUT available in local environment
+New regression tests cover 4 transport errors, deadline, 3 non-transient errors, identity mismatch, write response loss/no repeat, 8 sequential DUTs, ARP read-only and failure tolerance.

@@ -1,4 +1,4 @@
-"""GRG4361 LAN Setting V1.0.5 — engineering validation build."""
+"""GRG4361 LAN Setting V1.0.6 — engineering validation build."""
 import json
 import re
 import sys
@@ -14,7 +14,7 @@ from restore import execute as restore_execute
 from records_io import append_attempt, save_state, next_port, batch_result
 from restore_timing import begin, accept, view
 
-VERSION = '1.0.5'
+VERSION = '1.0.6'
 ROOT = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 RECORDS = ROOT / 'records'
 
@@ -285,6 +285,9 @@ def main():
                     events.put(('log',line))
             observed={}
             def observe(key,value):
+                if key=='connection':
+                    events.put(('connection',value))
+                    return
                 if key=='snapshot':
                     observed['phase']='After' if 'snapshot' in observed else ('Readback' if stage=='Reset' else 'Before')
                 observed[key]=value
@@ -429,6 +432,8 @@ def main():
                     state[p]=d
                     submitting=p
                     refresh()
+                elif kind=='connection':
+                    status(value,'#fff0d1')
                 elif kind=='waiting':
                     status(f'Reboot {value}/120s','#fff0d1')
                 elif kind=='confirm_reset':

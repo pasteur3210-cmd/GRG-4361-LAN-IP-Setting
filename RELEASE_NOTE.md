@@ -1,3 +1,12 @@
+# V1.0.6 — Initial connection retry hotfix
+- Base: V1.0.5. Field record 2026-12-08 PB1 initial GET /admin/login.asp timed out after 5 seconds before any configuration write. Underlying ARP/link cause not established.
+- Retry only transient RouterError transport failures during initial login/identity connection for LAN Setting. New session per attempt; 30s retry budget, 2s interval, up to 5s per HTTP request. Multi-request transport can overrun the retry budget; late successful initial connection is closed without writing.
+- Windows targeted read-only ARP diagnostics on transient failures; no deletion, no privilege elevation. HTTP connection itself is the readiness check, not a separate physical link check.
+- Authentication/CSRF/session semantic errors and identity mismatch still fail immediately. Configuration POST is never retried by the new loop; existing new-IP verification is retained.
+- Existing status area displays connection progress. No layout/button changes. Restore modules, HTTP client, records and timing modules unchanged. Existing test_gui version expectation updated; test_observe_mismatch filters the new connection status events while retaining the identity assertion.
+- Local regression: baseline 77 passed; new 13 passed; total 90 passed at 1920x1080, 88 passed and 2 high-DPI skips at 1366x768 (passed at 1080p). Compileall PASS. Windows CI, Ruff and hardware pending.
+
+## Previous release history
 # V1.0.5 — Windows timestamp compatibility hotfix
 - Base V1.0.4. Windows CI reported test_record_method and test_milestone_excel failures in local_stamp for epoch seconds 100.
 - Convert via aware UTC epoch arithmetic, then convert to system local timezone. If OS rejects the local date, retain UTC with explicit +00:00 offset. Missing timestamps remain blank. Existing workbook headers and UTC columns unchanged.

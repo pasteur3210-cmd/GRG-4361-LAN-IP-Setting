@@ -1,4 +1,5 @@
 """LAN-only configuration. Reject unfamiliar form layouts rather than guessing."""
+import os
 import re
 import time
 import socket
@@ -10,6 +11,9 @@ from device_identity import read_actual_identity
 
 DEFAULT = '192.168.1.1'
 GOLDEN = {'interface': 'br0', 'ip': DEFAULT, 'mask': '255.255.255.0', 'lla': '0', 'snoop': '0', 'dhcp': '0'}
+INITIAL_WAIT = 30.0
+INITIAL_RETRY_INTERVAL = 2.0
+TRANSIENT_CONNECTION_CODES = frozenset({'CONNECT_TIMEOUT', 'CONNECTION_FAILED', 'LEGACY_CONNECTION_FAILED', 'EMPTY_RESPONSE'})
 FIELDS = 'wlanDisabled ip mask lan_vlan_id1 ipv6LLAIPmode Ipv6LLAIP ipv6_addr ipv6landnsmode Ipv6Dns1 Ipv6Dns2 ipv6lanprefixmode lanIpv6prefix snoop save submit-url lan_port_mask1 lan_port_mask2'.split()
 
 
@@ -93,16 +97,62 @@ def occupied(ip):
                 return True
         except OSError:
             pass
-    import os
     args = ['ping', '-n', '1', '-w', '800', ip] if os.name == 'nt' else ['ping', '-c', '1', '-W', '1', ip]
     result = subprocess.run(args, capture_output=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     # Windows ping can exit 0 on an ICMP unreachable response. Require an echo reply.
     return bool(re.search(rb"\bttl[= ]\s*\d+", result.stdout, re.I))
 
 
+def log_arp(ip, log):
+    """Read-only Windows neighbor diagnostic; never clear cache or require elevation."""
+    if os.name != 'nt':
+        return
+    try:
+        result = subprocess.run(['arp', '-a', ip], capture_output=True, timeout=1,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        # Keep only matching IP rows, independent of Windows display language.
+        rows = [line.strip() for line in result.stdout.decode('ascii', errors='replace').splitlines()
+                if line.split() and line.split()[0] == ip]
+        log(f'ARP diagnostic {ip}: ' + ('; '.join(rows) if rows else 'no matching entry')
+            + f' (exit={result.returncode})')
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f'ARP diagnostic unavailable: {type(exc).__name__}')
+
+
+def initial_connection(connect, log, observe, clock=time.monotonic, sleep=time.sleep):
+    """Retry only transient transport failures before any configuration write."""
+    deadline = clock() + INITIAL_WAIT
+    attempt = 0
+    last = None
+    while (remaining := deadline - clock()) > 0:
+        attempt += 1
+        log(f'Initial DUT connection {DEFAULT}: attempt {attempt}, remaining {remaining:.1f}s')
+        observe('connection', f'Connecting ({attempt})')
+        try:
+            client = connect(DEFAULT, timeout=min(5.0, remaining))
+        except RouterError as exc:
+            if exc.code not in TRANSIENT_CONNECTION_CODES:
+                raise
+            last = exc
+            log(f'Initial connection retry {attempt}: {exc.code}: {exc}')
+            log_arp(DEFAULT, log)
+            remaining = deadline - clock()
+            if remaining > 0:
+                observe('connection', f'Retrying connection ({attempt})')
+                sleep(min(INITIAL_RETRY_INTERVAL, remaining))
+            continue
+        if clock() >= deadline:
+            client.close()
+            raise RouterError('CONNECT_TIMEOUT', 'Initial DUT connection timeout (30s); no configuration written')
+        log(f'Initial DUT connection ready: attempt {attempt}')
+        observe('connection', 'Connection ready')
+        return client
+    raise RouterError('CONNECT_TIMEOUT', f'Initial DUT connection timeout (30s); no configuration written; last: {last}')
+
+
 def run(stage, target, identity, username, password, log, factory=RouterClient, probe=occupied, observe=lambda key, value: None):
-    def connect(ip):
-        c = factory(ip, protocol='http', timeout=5, debug=log)
+    def connect(ip, timeout=5):
+        c = factory(ip, protocol='http', timeout=timeout, debug=log)
         try:
             c.login(username, password)
             actual_identity = read_actual_identity(c)
@@ -116,7 +166,7 @@ def run(stage, target, identity, username, password, log, factory=RouterClient, 
             raise
     if stage not in ('Setting', 'Reset') or target not in [f'192.168.1.{i}' for i in range(11, 19)]:
         raise ValueError('Invalid stage/target')
-    c = connect(DEFAULT)
+    c = initial_connection(connect, log, observe, clock=time.monotonic, sleep=time.sleep) if stage == 'Setting' else connect(DEFAULT)
     try:
         actual, fields = snapshot(c)
         observe('snapshot', actual)
